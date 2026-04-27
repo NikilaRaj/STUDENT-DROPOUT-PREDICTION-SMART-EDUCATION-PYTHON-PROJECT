@@ -1,0 +1,11 @@
+student_id,age,gender,attendance,marks,study_hours,parental_support,dropout
+1,18,M,85,75,4,Yes,0
+2,17,F,90,82,5,Yes,0
+3,19,M,60,55,2,No,1
+4,18,F,75,68,3,Yes,0
+5,17,M,50,45,1,No,1
+6,18,M,92,88,6,Yes,0
+7,16,F,80,72,4,Yes,0
+8,19,M,55,50,2,No,1
+9,17,F,88,78,5,Yes,0
+10,18,M,70,65,3,No,0

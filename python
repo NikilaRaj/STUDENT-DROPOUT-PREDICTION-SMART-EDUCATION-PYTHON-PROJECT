@@ -1,0 +1,92 @@
+# ====================================================
+# AI STUDENT DROPOUT MANAGEMENT SYSTEM (FULL PROJECT)
+# ====================================================
+
+import matplotlib
+matplotlib.use('Agg')  # Non-interactive backend
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import pickle
+
+from flask import Flask, request, jsonify, render_template
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, confusion_matrix
+
+# =========================
+# LOAD DATA
+# =========================
+data = pd.read_csv("student_dropout.csv")
+
+# Fill missing values
+data = data.ffill()
+
+# Encode categorical data
+le = LabelEncoder()
+for col in data.select_dtypes(include=['object']).columns:
+    data[col] = le.fit_transform(data[col])
+
+# Split features
+X = data.drop("dropout", axis=1)
+y = data["dropout"]
+
+# Scaling
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+# Train-test split
+X_train, X_test, y_train, y_test = train_test_split(X_scaled, y, test_size=0.2)
+
+# Model training
+model = RandomForestClassifier(n_estimators=300)
+model.fit(X_train, y_train)
+
+# Save model
+pickle.dump(model, open("model.pkl", "wb"))
+
+# Accuracy
+pred = model.predict(X_test)
+print("Accuracy:", accuracy_score(y_test, pred))
+
+# =========================
+# FLASK WEB APP
+# =========================
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "<h1>Student Dropout Prediction System</h1>"
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    data_input = request.json['data']
+    data_input = scaler.transform([data_input])
+    result = model.predict(data_input)
+
+    if result[0] == 1:
+        return jsonify({"prediction": "High Risk"})
+    else:
+        return jsonify({"prediction": "Low Risk"})
+
+# =========================
+# VISUALIZATION
+# =========================
+plt.figure(figsize=(6,4))
+sns.countplot(x=data['dropout'])
+plt.title("Dropout Distribution")
+plt.savefig("dropout_distribution.png")  # Save instead of show
+# plt.show()
+
+# Confusion Matrix
+cm = confusion_matrix(y_test, pred)
+sns.heatmap(cm, annot=True)
+plt.title("Confusion Matrix")
+plt.savefig("confusion_matrix.png")  # Save instead of show
+# plt.show()
+
+if __name__ == "__main__":
+    app.run(debug=True)

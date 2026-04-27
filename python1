@@ -1,0 +1,157 @@
+import pandas as pd
+import numpy as np
+import joblib
+import os
+import sqlite3
+from flask import Flask, render_template_string, request, send_file
+from sklearn.ensemble import RandomForestClassifier
+from xgboost import XGBClassifier
+from fpdf import FPDF
+
+# ==========================================
+# 1. DATABASE & MODEL SETUP
+# ==========================================
+DB_NAME = 'education_system.db'
+MODEL_PATH = 'mega_model.pkl'
+
+def init_db():
+    conn = sqlite3.connect(DB_NAME)
+    conn.execute('''CREATE TABLE IF NOT EXISTS students 
+        (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, attendance INT, gpa REAL, 
+         backlogs INT, income INT, study_hrs INT, risk_score INT, status TEXT)''')
+    conn.close()
+
+def train_mega_model():
+    print("🤖 Training Mega AI Model...")
+    np.random.seed(42)
+    size = 2000
+    X = pd.DataFrame({
+        'attendance': np.random.randint(20, 100, size),
+        'gpa': np.random.uniform(0.5, 4.0, size),
+        'backlogs': np.random.randint(0, 10, size),
+        'income': np.random.randint(1, 6, size),
+        'study_hrs': np.random.randint(5, 50, size)
+    })
+    y = ((X['attendance'] < 60) | (X['gpa'] < 1.8) | (X['backlogs'] > 4)).astype(int)
+    model = XGBClassifier().fit(X, y)
+    joblib.dump(model, MODEL_PATH)
+
+if not os.path.exists(MODEL_PATH): train_mega_model()
+init_db()
+
+# ==========================================
+# 2. FLASK WEB SYSTEM (UI & Logic)
+# ==========================================
+app = Flask(__name__)
+
+MEGA_UI = '''
+<!DOCTYPE html>
+<html>
+<head>
+    <title>EduGuard Mega AI</title>
+    <link href="https://jsdelivr.net" rel="stylesheet">
+    <style>
+        :root { --dark: #0f172a; --accent: #3b82f6; }
+        body { background: #f8fafc; font-family: 'Segoe UI', sans-serif; }
+        .navbar { background: var(--dark); color: white; padding: 1rem; }
+        .card { border: none; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+        .stat-card { border-left: 5px solid var(--accent); }
+        .risk-high { color: #ef4444; font-weight: bold; }
+        .risk-low { color: #10b981; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <nav class="navbar mb-4"><h3>🎓 EduGuard Mega Dashboard</h3></nav>
+    <div class="container">
+        <div class="row g-4">
+            <!-- Input Form -->
+            <div class="col-md-4">
+                <div class="card p-4">
+                    <h5>Student Entry</h5><hr>
+                    <form action="/predict" method="POST">
+                        <input type="text" name="name" class="form-control mb-2" placeholder="Student Name" required>
+                        <input type="number" name="attendance" class="form-control mb-2" placeholder="Attendance %" required>
+                        <input type="number" step="0.1" name="gpa" class="form-control mb-2" placeholder="GPA (0.0-4.0)" required>
+                        <input type="number" name="backlogs" class="form-control mb-2" placeholder="Active Backlogs" required>
+                        <select name="income" class="form-select mb-2">
+                            <option value="1">Low Income</option><option value="3">Mid Income</option><option value="5">High Income</option>
+                        </select>
+                        <input type="number" name="study" class="form-control mb-3" placeholder="Weekly Study Hrs" required>
+                        <button class="btn btn-primary w-100">Analyze & Save</button>
+                    </form>
+                </div>
+            </div>
+            
+            <!-- Analysis Table -->
+            <div class="col-md-8">
+                <div class="card p-4 mb-4 stat-card">
+                    <div class="d-flex justify-content-between">
+                        <h5>Live Risk Monitoring</h5>
+                        <a href="/report" class="btn btn-sm btn-outline-dark">Export PDF Report</a>
+                    </div>
+                    <table class="table mt-3">
+                        <thead><tr><th>Name</th><th>GPA</th><th>Attendance</th><th>Risk Score</th><th>Status</th></tr></thead>
+                        <tbody>
+                            {% for s in students %}
+                            <tr>
+                                <td>{{ s[1] }}</td><td>{{ s[3] }}</td><td>{{ s[2] }}%</td>
+                                <td>{{ s[7] }}%</td>
+                                <td class="{{ 'risk-high' if s[8] == 'High' else 'risk-low' }}">{{ s[8] }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+'''
+
+@app.route('/')
+def index():
+    conn = sqlite3.connect(DB_NAME)
+    students = conn.execute('SELECT * FROM students ORDER BY id DESC LIMIT 10').fetchall()
+    conn.close()
+    return render_template_string(MEGA_UI, students=students)
+
+@app.route('/predict', methods=['POST'])
+def predict():
+    model = joblib.load(MODEL_PATH)
+    data = [float(request.form['attendance']), float(request.form['gpa']), 
+            float(request.form['backlogs']), float(request.form['income']), float(request.form['study'])]
+    
+    prob = model.predict_proba([data])[0][1]
+    risk_score = int(prob * 100)
+    status = "High" if risk_score > 50 else "Low"
+    
+    conn = sqlite3.connect(DB_NAME)
+    conn.execute('INSERT INTO students (name, attendance, gpa, backlogs, income, study_hrs, risk_score, status) VALUES (?,?,?,?,?,?,?,?)',
+                 (request.form['name'], data[0], data[1], data[2], data[3], data[4], risk_score, status))
+    conn.commit()
+    conn.close()
+    return index()
+
+@app.route('/report')
+def report():
+    conn = sqlite3.connect(DB_NAME)
+    data = conn.execute('SELECT * FROM students').fetchall()
+    conn.close()
+    
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Arial", 'B', 16)
+    pdf.cell(200, 10, "Student Risk Analysis Report", ln=True, align='C')
+    pdf.set_font("Arial", size=12)
+    for s in data:
+        pdf.cell(200, 10, f"ID: {s[0]} | Name: {s[1]} | Risk: {s[7]}% | Status: {s[8]}", ln=True)
+    
+    pdf.output("report.pdf")
+    return send_file("report.pdf", as_attachment=True)
+
+if __name__ == '__main__':
+    # Run Flask Web App directly
+    print("🚀 Starting EduGuard Mega AI Web Dashboard...")
+    print("👉 Open http://localhost:5000 in your browser")
+    app.run(debug=True, port=5000)
